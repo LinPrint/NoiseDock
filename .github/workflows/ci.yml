@@ -27,8 +27,7 @@ jobs:
           NAS_PATH="$PWD/music" PUID=1234 PGID=1234 docker compose up -d --build --wait
       - name: Status prüfen
         run: |
-          curl -fsS http://localhost:8080/api/status | tee status.json
-          python3 -c "import json; s=json.load(open('status.json')); assert s['ffmpeg']['ok'] and s['target']['ok'], s"
+          python3 tests/container_check.py
           docker compose exec -T noisedock deno --version
           test "$(sudo stat -c %u data/logs/noisedock.log)" = 1234
       - if: always()
