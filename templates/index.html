@@ -1,48 +1,118 @@
+{% set icons = {
+  "home": '<path d="M3 11l9-7 9 7v9H3z"/>', "download": '<path d="M12 4v12"/><path d="M7 11l5 5 5-5"/><path d="M5 20h14"/>',
+  "tag": '<path d="M3 3h8l10 10-8 8L3 11z"/><circle cx="7.5" cy="7.5" r="1.5"/>', "note": '<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
+  "gauge": '<path d="M4 18a9 9 0 1 1 16 0"/><path d="M12 14l4-5"/>', "disk": '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
+  "user": '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>', "refresh": '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+  "doc": '<path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7"/>', "sliders": '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+  "list": '<path d="M4 6h11M4 12h11M4 18h7"/><path d="M19 17V7l2.5 1.5"/><circle cx="17" cy="17" r="2"/>', "search": '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/>', "pulse": '<path d="M3 12h4l3-7 4 14 3-7h4"/>'
+} %}
+{% macro icon(name) %}<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ icons[name] | safe }}</svg>{% endmacro %}
+{# Kategorie, Symbol für die Handy-Leiste, Seiten: (id, Name, Symbol, Suchwörter) #}
+{% set menu = [
+  ("Musik", "home", [("overview", "Übersicht", "home", "status geschwindigkeit grafik start"), ("downloads", "Downloads", "download", "link auftrag playlist album track"),
+    ("playlists", "Meine Playlists", "list", "youtube premium soundcloud bibliothek likes konto")]),
+  ("Einstellungen", "sliders", [("naming", "Dateinamen", "tag", "vorlage template ordner umlaute gross klein"), ("format", "Format & Cover", "note", "mp3 flac wav m4a ogg bitrate qualität"),
+    ("throttle", "Tempo & Pausen", "gauge", "drosselung limit bandbreite parallel backoff wiederholung gleichzeitig"), ("storage", "Speicherorte", "disk", "nas smb ordner platz archiv rechte existiert")]),
+  ("Konten", "user", [("accounts", "Anmeldungen", "user", "login youtube soundcloud spotify cookies token")]),
+  ("System", "pulse", [("update", "Update", "refresh", "version rollback kanal yt-dlp github"), ("log", "Protokoll", "doc", "logs fehler warnung diagnose")]),
+] %}
 <!doctype html>
 <html lang="de-CH" data-theme="{{ default_theme }}">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark light">
-  <title>Klangdock</title>
+  <title>NoiseDock</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/styles.css?v={{ version }}">
   <script src="/static/theme.js?v={{ version }}"></script>
   <script src="/static/app.js?v={{ version }}" defer></script>
 </head>
-<body>
+<body data-version="{{ version }}">
   <header class="topbar">
-    <div class="topbar-inner">
-      <a class="brand" href="#downloads"><img src="/static/favicon.svg" alt="" width="28" height="28"><span>Klangdock</span></a>
-      <nav class="tabs" aria-label="Bereiche">
-        <a href="#downloads">Downloads</a>
-        <a href="#settings">Einstellungen</a>
-        <a href="#accounts">Konten</a>
-        <a href="#log">Protokoll</a>
-      </nav>
-      <div class="segmented" role="group" aria-label="Farbschema">
-        <button type="button" data-theme-choice="dark">Dark</button>
-        <button type="button" data-theme-choice="grey">Grey</button>
-        <button type="button" data-theme-choice="light">Light</button>
-      </div>
+    <a class="brand" href="#overview"><img src="/static/favicon.svg" alt="" width="30" height="30"><span>Noise<b>Dock</b></span></a>
+    <div class="live" id="status-live" data-level="idle"><span class="dot"></span><span class="detail">Verbindung wird aufgebaut</span></div>
+    <div class="segmented" role="group" aria-label="Farbschema">
+      <button type="button" data-theme-choice="dark">Dark</button><button type="button" data-theme-choice="grey">Grey</button><button type="button" data-theme-choice="light">Light</button>
     </div>
   </header>
 
+  <aside class="side" id="side">
+    <label class="side-search">{{ icon("search") }}<input type="text" id="nav-search" placeholder="Suchen" autocomplete="off" aria-label="Menü durchsuchen"><kbd>Strg+K</kbd></label>
+    <nav aria-label="Hauptmenü">
+      {% for category, _symbol, pages in menu %}
+      <section class="side-tile">
+        <h2>{{ category }}</h2>
+        {% for id, label, symbol, words in pages %}
+        <a href="#{{ id }}" data-page="{{ id }}" data-words="{{ words }}" title="{{ label }}">{{ icon(symbol) }}<span class="t">{{ label }}</span><span class="nb" data-badge="{{ id }}"></span></a>
+        {% endfor %}
+      </section>
+      {% endfor %}
+      <p class="side-none hint" hidden>Kein Treffer</p>
+    </nav>
+    <div class="side-foot">
+      <div><a href="#update">Version {{ version }}</a><span>© 2026 Adrian Meier</span></div>
+      <button type="button" id="side-toggle" aria-label="Menü einklappen">«</button>
+    </div>
+  </aside>
+
+  <nav class="mobile-bar" aria-label="Kategorien">
+    {% for category, symbol, pages in menu %}
+    <a href="#{{ pages[0][0] }}" data-group="{{ pages | map(attribute=0) | join(" ") }}" aria-label="{{ category }}">{{ icon(symbol) }}<span class="t">{{ category }}</span><span class="nb"></span></a>
+    {% endfor %}
+  </nav>
+
   <main>
-    <section class="status-row" aria-label="Systemstatus">
-      <div class="status" id="status-target" data-level="idle"><span class="dot"></span><div><strong>Musik-Ziel</strong><span class="detail">wird geprüft</span></div></div>
-      <div class="status" id="status-ffmpeg" data-level="idle"><span class="dot"></span><div><strong>ffmpeg</strong><span class="detail">wird geprüft</span></div></div>
-      <div class="status" id="status-accounts" data-level="idle"><span class="dot"></span><div><strong>Konten</strong><span class="detail">wird geprüft</span></div></div>
-      <div class="status" id="status-live" data-level="idle"><span class="dot"></span><div><strong>Live-Verbindung</strong><span class="detail">wird aufgebaut</span></div></div>
+    {% for _category, _symbol, pages in menu if pages | length > 1 %}
+    <nav class="page-tabs" data-group="{{ pages | map(attribute=0) | join(" ") }}" aria-label="Seiten">
+      {% for id, label, _s, _w in pages %}<a href="#{{ id }}" data-page="{{ id }}">{{ label }}</a>{% endfor %}
+    </nav>
+    {% endfor %}
+
+    <p class="alert bad" id="not-ready" role="alert" hidden></p>
+
+    <section class="view" data-view="overview" hidden>
+      <form class="card quick" id="quick-form">
+        <input type="text" id="quick-url" aria-label="Links" placeholder="Einen oder mehrere Links einfügen" autocomplete="off" spellcheck="false" required>
+        <select id="quick-location" aria-label="Speicherort" data-locations></select>
+        <button class="primary" type="submit">Herunterladen</button>
+        <ul class="errors" id="quick-errors" role="alert" hidden></ul>
+      </form>
+
+      <section class="card speed-card" aria-label="Gesamtgeschwindigkeit">
+        <div class="speed-head">
+          <div><h1>Geschwindigkeit</h1><p class="hint">Alle Downloads zusammen, letzte 60 Sekunden</p></div>
+          <strong class="speed-now" id="speed-now">0 KB/s</strong>
+        </div>
+        <div class="chart large" id="speed-chart"></div>
+        <dl class="facts">
+          <div><dt>Aktiv</dt><dd id="fact-active">0</dd></div>
+          <div><dt>In der Warteschlange</dt><dd id="fact-queued">0</dd></div>
+          <div><dt>Limit</dt><dd id="fact-limit">–</dd></div>
+          <div><dt>Empfangen seit Start</dt><dd id="fact-received">–</dd></div>
+        </dl>
+      </section>
+
+      <div class="list-head"><h2>Laufende Downloads</h2><a href="#downloads">Alle Aufträge</a></div>
+      <div class="tiles" id="job-tiles"></div>
+      <p class="empty" id="no-tiles">Gerade läuft nichts. Jeder gestartete Download erhält hier eine eigene Kachel mit Tempo und Fortschritt.</p>
+
+      <div class="list-head"><h2>System</h2></div>
+      <div class="tiles system">
+        {% for id, name, page in (("target", "Speicherorte", "storage"), ("ffmpeg", "ffmpeg", "log"), ("accounts", "Anmeldungen", "accounts"), ("update", "Update", "update")) %}
+        <a class="card status" id="status-{{ id }}" href="#{{ page }}" data-level="idle"><span class="dot"></span><span><strong>{{ name }}</strong><span class="detail">wird geprüft</span></span></a>
+        {% endfor %}
+      </div>
     </section>
 
-    <section class="view" id="view-downloads" data-view="downloads">
+    <section class="view" data-view="downloads" hidden>
       <form class="card" id="job-form">
         <label class="heading" for="urls">Links einfügen</label>
         <textarea id="urls" rows="3" spellcheck="false" autocomplete="off" required
           placeholder="https://open.spotify.com/playlist/…&#10;https://soundcloud.com/kuenstler/sets/…"></textarea>
-        <p class="hint">Tracks, Alben und Playlists von YouTube, YouTube Music, SoundCloud und Spotify. Ein Link pro Zeile.</p>
+        <p class="hint">Tracks, Alben und Playlists von YouTube, YouTube Music, SoundCloud und Spotify. Ein Link pro Zeile, jeder wird ein eigener Auftrag.</p>
         <div class="form-row">
+          <label class="field wide">Speicherort<select id="job-location" data-locations></select></label>
           <label class="field">Format<select id="job-format"></select></label>
           <label class="field">Bitrate<select id="job-bitrate"></select></label>
           <label class="check"><input type="checkbox" id="job-force"><span>Erneut laden, auch wenn schon vorhanden</span></label>
@@ -59,10 +129,28 @@
       <p class="empty" id="no-jobs">Noch keine Aufträge. Füge oben einen Link ein, der Fortschritt erscheint dann hier.</p>
     </section>
 
-    <section class="view" id="view-settings" data-view="settings" hidden>
-      <form id="settings-form" novalidate>
-        <div class="card">
-          <h2>Dateinamen</h2>
+    <section class="view" data-view="playlists" hidden>
+      <div class="card">
+        <h1>Meine Playlists</h1>
+        <p class="hint">Einmal anmelden, dann erscheinen hier deine Playlists und werden mit einem Klick ganz geladen. Die Anmeldung bleibt gespeichert. Mit YouTube Premium lädt NoiseDock automatisch die bessere Tonqualität (bis 256 kbit/s), sofern YouTube sie anbietet.</p>
+        <div class="segmented" role="group" aria-label="Dienst"><button type="button" data-library="youtube">YouTube</button><button type="button" data-library="soundcloud">SoundCloud</button></div>
+        <p id="library-message" role="status"></p>
+        <a class="button primary" id="library-login" href="#accounts" hidden>Zur Anmeldung</a>
+        <div id="library-box" hidden>
+          <label class="check"><input type="checkbox" id="library-all"><span>Alle auswählen</span></label>
+          <ul class="library" id="library-list"></ul>
+          <div class="form-row">
+            <label class="field wide">Speicherort<select id="library-location" data-locations></select></label>
+            <button type="button" class="primary" id="library-download" disabled>Ausgewählte herunterladen</button>
+            <button type="button" id="library-reload">Neu laden</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" data-view="naming" hidden>
+      <form class="card" data-settings novalidate>
+        <h1>Dateinamen</h1>
           <label class="field">Vorlage wählen<select id="template-preset"></select></label>
           <label class="field">Namensvorlage<input type="text" name="filename_template" class="mono" spellcheck="false" autocomplete="off" maxlength="300"></label>
           <div class="chips" id="template-fields" aria-label="Platzhalter einfügen"></div>
@@ -80,16 +168,17 @@
               <select name="name_spaces">
                 <option value="keep">Behalten</option><option value="underscore">Unterstrich _</option><option value="dash">Bindestrich -</option>
               </select></label>
-            <label class="field">Wenn die Datei schon existiert
-              <select name="on_exists">
-                <option value="skip">Überspringen</option><option value="rename">Nummer anhängen</option><option value="overwrite">Überschreiben</option>
-              </select></label>
           </div>
+          <label class="field">Fester Künstler (optional)<input type="text" name="fixed_artist" maxlength="200" autocomplete="off" placeholder="leer: Künstler aus der Quelle"></label>
+          <p class="hint">Ist hier etwas eingetragen, erhalten alle Tracks diesen Künstler, im Dateinamen und in den Tags.</p>
           <label class="check"><input type="checkbox" name="name_ascii"><span>Umlaute und Sonderzeichen umschreiben (ä wird ae)</span></label>
-        </div>
+        <div class="save-bar"><button class="primary" type="submit">Speichern</button><span data-role="message" role="status"></span></div>
+      </form>
+    </section>
 
-        <div class="card">
-          <h2>Format</h2>
+    <section class="view" data-view="format" hidden>
+      <form class="card" data-settings novalidate>
+        <h1>Format und Cover</h1>
           <div class="grid">
             <label class="field">Standardformat<select name="output_format"></select></label>
             <label class="field">Standardbitrate<select name="bitrate"></select></label>
@@ -97,39 +186,53 @@
           <p class="hint">FLAC und WAV vermeiden weitere Verluste, machen die Quelle aber nicht besser: YouTube und SoundCloud liefern bereits komprimiertes Audio.</p>
           <label class="check"><input type="checkbox" name="embed_cover"><span>Cover einbetten</span></label>
           <label class="check"><input type="checkbox" name="crop_cover"><span>Cover quadratisch zuschneiden</span></label>
-        </div>
-
-        <div class="card">
-          <h2>Drosselung</h2>
-          <div class="grid">
-            <label class="field">Bandbreitenlimit pro Sekunde<input type="text" name="rate_limit" list="rate-presets" placeholder="unbegrenzt" autocomplete="off">
-              <datalist id="rate-presets"></datalist></label>
-            <label class="field">Pause mindestens (s)<input type="number" name="min_delay_sec" min="0" max="3600" step="0.5"></label>
-            <label class="field">Pause höchstens (s)<input type="number" name="max_delay_sec" min="0" max="3600" step="0.5"></label>
-            <label class="field">Wiederholungen<input type="number" name="max_retries" min="0" max="10" step="1"></label>
-            <label class="field">Backoff Startwert (s)<input type="number" name="backoff_base_sec" min="1" max="600" step="1"></label>
-            <label class="field">Backoff Maximum (s)<input type="number" name="backoff_max_sec" min="1" max="7200" step="1"></label>
-          </div>
-          <p class="hint">Beispiele: 500K, 1M, 2M. Leer bedeutet unbegrenzt. Bei Rate-Limits (429) und Timeouts verdoppelt sich die Wartezeit mit jedem Versuch.</p>
-        </div>
-
-        <details class="card">
-          <summary>Eigene Spotify-API-Zugangsdaten (optional)</summary>
-          <p class="hint">Normalerweise nicht nötig. Spotify verlangt für eigene Apps ein Premium-Konto und schränkt den Zugriff auf Playlists ein.</p>
-          <div class="grid">
-            <label class="field">Client-ID<input type="text" name="spotify_client_id" autocomplete="off" spellcheck="false"></label>
-            <label class="field">Client-Secret<input type="password" name="spotify_client_secret" autocomplete="new-password"></label>
-          </div>
-        </details>
-
-        <div class="save-bar">
-          <span id="settings-message" role="status"></span>
-          <button class="primary" type="submit">Einstellungen speichern</button>
-        </div>
+        <div class="save-bar"><button class="primary" type="submit">Speichern</button><span data-role="message" role="status"></span></div>
       </form>
     </section>
 
-    <section class="view" id="view-accounts" data-view="accounts" hidden>
+    <section class="view" data-view="throttle" hidden>
+      <form class="card" data-settings novalidate>
+        <h1>Tempo und Pausen</h1>
+        <div class="grid">
+          <label class="field">Gleichzeitige Downloads<input type="number" name="parallel_downloads" min="1" max="6" step="1"></label>
+          <label class="field">Bandbreitenlimit, alle zusammen<input type="text" name="rate_limit" list="rate-presets" placeholder="unbegrenzt" autocomplete="off">
+            <datalist id="rate-presets"></datalist></label>
+        </div>
+        <p class="hint">Limit pro Sekunde, zum Beispiel 500K, 1M oder 2M. Leer bedeutet unbegrenzt. Beide Werte gelten sofort. Mehr gleichzeitige Downloads erhöhen das Risiko, dass eine Plattform dich vorübergehend sperrt.</p>
+        <h2>Pausen</h2>
+        <div class="grid">
+          <label class="field">Pause mindestens (s)<input type="number" name="min_delay_sec" min="0" max="3600" step="0.5"></label>
+          <label class="field">Pause höchstens (s)<input type="number" name="max_delay_sec" min="0" max="3600" step="0.5"></label>
+        </div>
+        <p class="hint">Zufällige Pause zwischen den Tracks eines Auftrags.</p>
+        <h2>Wiederholungen</h2>
+        <div class="grid">
+          <label class="field">Versuche<input type="number" name="max_retries" min="0" max="10" step="1"></label>
+          <label class="field">Wartezeit am Anfang (s)<input type="number" name="backoff_base_sec" min="1" max="600" step="1"></label>
+          <label class="field">Wartezeit höchstens (s)<input type="number" name="backoff_max_sec" min="1" max="7200" step="1"></label>
+        </div>
+        <p class="hint">Bei Rate-Limits (429) und Timeouts verdoppelt sich die Wartezeit mit jedem Versuch.</p>
+        <div class="save-bar"><button class="primary" type="submit">Speichern</button><span data-role="message" role="status"></span></div>
+      </form>
+    </section>
+
+    <section class="view" data-view="storage" hidden>
+      <div class="card">
+        <div class="card-head"><h1>Speicherorte</h1>
+          <div class="button-row"><button type="button" id="check-target">Jetzt prüfen</button><button type="button" class="primary" id="add-location">Speicherort hinzufügen</button></div></div>
+        <p class="hint">Feste Ablageorte für deine Musik. Beim Download wählst du einen davon aus. Jeder kann ein eigenes Format, eine eigene Namensvorlage und einen festen Künstler haben.</p>
+        <p class="is-bad" id="location-message" role="alert" hidden></p>
+        <div class="tiles" id="locations"></div>
+      </div>
+      <form class="card" data-settings novalidate>
+        <h2>Vorhandene Dateien</h2>
+        <label class="field narrow">Wenn die Datei schon existiert
+          <select name="on_exists"><option value="skip">Überspringen</option><option value="rename">Nummer anhängen</option><option value="overwrite">Überschreiben</option></select></label>
+        <div class="save-bar"><button class="primary" type="submit">Speichern</button><span data-role="message" role="status"></span></div>
+      </form>
+    </section>
+
+    <section class="view" data-view="accounts" hidden>
       <div class="notice">
         <strong>Nur anmelden, wenn es nötig ist.</strong>
         Öffentliche Musik funktioniert ohne Konto. Eine Anmeldung hilft bei privaten Playlists, Altersbeschränkungen und Bot-Abfragen.
@@ -176,20 +279,77 @@
         </article>
         {% endfor %}
       </div>
-      <p class="hint">Spotify braucht keine Anmeldung: Von dort kommen nur Titel, Album und Cover, der Ton stammt von YouTube.</p>
+      <form class="card" data-settings novalidate>
+        <h2>Spotify</h2>
+        <p class="hint">Spotify braucht keine Anmeldung: Von dort kommen nur Titel, Album und Cover, der Ton stammt von YouTube.</p>
+        <details>
+          <summary>Eigene API-Zugangsdaten (optional)</summary>
+          <p class="hint">Normalerweise nicht nötig. Spotify verlangt für eigene Apps ein Premium-Konto und schränkt den Zugriff auf Playlists ein.</p>
+          <div class="grid">
+            <label class="field">Client-ID<input type="text" name="spotify_client_id" autocomplete="off" spellcheck="false"></label>
+            <label class="field">Client-Secret<input type="password" name="spotify_client_secret" autocomplete="new-password"></label>
+          </div>
+          <div class="save-bar"><button class="primary" type="submit">Speichern</button><span data-role="message" role="status"></span></div>
+        </details>
+      </form>
     </section>
 
-    <section class="view" id="view-log" data-view="log" hidden>
+    <section class="view" data-view="update" hidden>
       <div class="card">
-        <div class="list-head">
-          <h2>Protokoll</h2>
-          <label class="check"><input type="checkbox" id="log-problems"><span>Nur Warnungen und Fehler</span></label>
+        <div class="card-head"><h1>Update</h1><button type="button" id="update-check">Jetzt prüfen</button></div>
+        <p class="alert" id="update-unsupported" hidden>Installieren geht nur im Docker-Container. Hier läuft NoiseDock ohne Container.</p>
+        <div class="update-progress" id="update-progress" role="status" hidden><p></p><progress max="100"></progress></div>
+        <div class="columns" id="update-components"></div>
+      </div>
+      <div class="columns">
+        <div class="card">
+          <h2>Einstellungen</h2>
+          <div class="setting"><span>Kanal</span>
+            <div class="segmented" role="group" aria-label="Update-Kanal"><button type="button" data-channel="stable">Stabil</button><button type="button" data-channel="test">Test</button></div></div>
+          <p class="hint">Der Test-Kanal zeigt auch Vorabversionen.</p>
+          <label class="check"><input type="checkbox" id="update-auto"><span>Einmal täglich nach Updates suchen</span></label>
+          <p class="hint">Installiert wird nie automatisch. Abgefragt werden <span class="mono" id="update-repo"></span> auf GitHub und yt-dlp auf PyPI.</p>
+          <p class="hint" id="update-checked"></p>
         </div>
+        <div class="card">
+          <h2>Vorherige Version</h2>
+          <p class="hint" id="rollback-text"></p>
+          <button type="button" id="rollback" hidden>Zurück zur vorherigen Version</button>
+          <h2>Verlauf</h2>
+          <ol class="history" id="update-history"></ol>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" data-view="log" hidden>
+      <div class="card">
+        <div class="card-head"><h1>Protokoll</h1><label class="check"><input type="checkbox" id="log-problems"><span>Nur Warnungen und Fehler</span></label></div>
         <ol class="log" id="log-lines" tabindex="0" aria-label="Protokollzeilen"></ol>
       </div>
     </section>
+    <footer id="footer"></footer>
   </main>
 
-  <footer id="footer">Klangdock {{ version }}</footer>
+  <dialog id="location-dialog" class="wide-dialog">
+    <form id="location-form" novalidate>
+      <h2></h2>
+      <div class="grid">
+        <label class="field">Name<input type="text" name="name" maxlength="40" autocomplete="off" placeholder="zum Beispiel Hörbücher"></label>
+        <label class="field">Laufwerk<select name="drive"></select></label>
+      </div>
+      <label class="field">Unterordner (optional)<input type="text" name="folder" maxlength="300" class="mono" autocomplete="off" spellcheck="false" placeholder="Musik/Neu"></label>
+      <p class="hint">Weitere Laufwerke bindest du in <span class="mono">docker-compose.yml</span> unter <span class="mono">/data/targets/NAME</span> ein.</p>
+      <h3>Feste Vorgaben für diesen Ort</h3>
+      <div class="grid">
+        <label class="field">Format<select name="output_format"></select></label>
+        <label class="field">Bitrate<select name="bitrate"></select></label>
+      </div>
+      <label class="field">Namensvorlage<input type="text" name="filename_template" maxlength="300" class="mono" autocomplete="off" spellcheck="false" placeholder="leer: allgemeine Vorlage"></label>
+      <label class="field">Fester Künstler<input type="text" name="fixed_artist" maxlength="200" autocomplete="off" placeholder="leer: allgemeine Einstellung"></label>
+      <p class="is-bad" data-role="message" role="alert"></p>
+      <div class="button-row"><button type="button" data-close>Abbrechen</button><button class="primary" type="submit">Speichern</button></div>
+    </form>
+  </dialog>
+  <dialog id="confirm"><form method="dialog"><h2></h2><p></p><div class="button-row"><button value="cancel">Abbrechen</button><button class="primary" value="ok"></button></div></form></dialog>
 </body>
 </html>

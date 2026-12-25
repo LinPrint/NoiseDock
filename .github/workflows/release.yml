@@ -1,0 +1,30 @@
+# Tag "v1.2.0" erzeugt ein Release, "v1.2.0-rc1" eine Vorabversion (Test-Kanal).
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+      - name: Paket bauen und veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          python -c "import sys, version; sys.exit(0 if version.VERSION == sys.argv[1] else 'version.py passt nicht zum Tag')" "$version"
+          package="noisedock-$version.zip"
+          zip -r "$package" *.py templates static
+          sha256sum "$package" > "$package.sha256"
+          flags=(--generate-notes)
+          if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "$package" "$package.sha256" --title "NoiseDock $version" "${flags[@]}"

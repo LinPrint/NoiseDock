@@ -1,11 +1,11 @@
 services:
-  klangdock:
+  noisedock:
     build:
       context: .
       args:
         YTDLP_REFRESH: ${YTDLP_REFRESH:-initial}
-    image: klangdock:local
-    container_name: klangdock
+    image: noisedock:local
+    container_name: noisedock
     restart: unless-stopped
     environment:
       TZ: ${TZ:-Europe/Zurich}
@@ -18,6 +18,9 @@ services:
       APP_PASSWORD: ${APP_PASSWORD:-}
       # Optional: Datei, die nur auf der echten NAS-Freigabe liegt (siehe README).
       NAS_MARKER_FILE: ${NAS_MARKER_FILE:-}
+      # Quelle der App-Updates. Ein Token ist nur bei einem privaten Repository nötig.
+      UPDATE_REPO: ${UPDATE_REPO:-LinPrint/noisedock}
+      UPDATE_TOKEN: ${UPDATE_TOKEN:-}
     ports:
       - "${APP_BIND:-0.0.0.0}:${APP_PORT:-8080}:${APP_PORT:-8080}"
     volumes:
@@ -28,6 +31,12 @@ services:
         bind:
           # Fehlt der Ordner, startet der Container nicht, statt ihn leer anzulegen.
           create_host_path: false
+      # Weitere Speicherorte: erscheinen in der Web-UI als eigenes Laufwerk.
+      # - type: bind
+      #   source: /mnt/nas/hoerbuecher
+      #   target: /data/targets/hoerbuecher
+      #   bind:
+      #     create_host_path: false
       # Variante B: SMB direkt durch Docker. Dazu Variante A löschen und diese Zeile
       # sowie den Block "volumes" am Dateiende aktivieren.
       # - nas_music:/data/music

@@ -13,9 +13,10 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 import naming
+from nas_storage import sanitize_component
 from throttle import parse_rate
 
-log = logging.getLogger("klangdock.config")
+log = logging.getLogger("noisedock.config")
 
 AudioFormat = Literal["mp3", "flac", "wav", "m4a", "ogg"]
 Bitrate = Literal["auto", "96k", "128k", "160k", "192k", "256k", "320k"]
@@ -26,6 +27,7 @@ LOSSLESS_FORMATS: tuple[str, ...] = ("flac", "wav")
 BITRATES: tuple[str, ...] = ("auto", "96k", "128k", "160k", "192k", "256k", "320k")
 THEMES: tuple[str, ...] = ("dark", "grey", "light")
 RATE_PRESETS: tuple[str, ...] = ("", "500K", "1M", "2M", "5M")
+MAX_PARALLEL = 6
 SECRET_PLACEHOLDER = "********"
 
 
@@ -38,9 +40,10 @@ class Paths:
 
     def __init__(self) -> None:
         self.music: Path = _env_path("MUSIC_DIR", "/data/music")
+        self.mounts: Path = _env_path("MOUNTS_DIR", "/data/targets")
         self.config: Path = _env_path("CONFIG_DIR", "/data/config")
         self.logs: Path = _env_path("LOG_DIR", "/app/logs")
-        self.work: Path = _env_path("WORK_DIR", "/tmp/klangdock")
+        self.work: Path = _env_path("WORK_DIR", "/tmp/noisedock")
         self.login_profile: Path = _env_path("LOGIN_PROFILE_DIR", "/data/login-browser")
 
     @property
@@ -51,15 +54,77 @@ class Paths:
     def archive_file(self) -> Path:
         return self.config / "archive.txt"
 
+    def drives(self) -> dict[str, Path]:
+        """Musikordner ("") und alle zusätzlich unter /data/targets eingehängten Ordner."""
+        found = {"": self.music}
+        try:
+            found.update({p.name: p for p in sorted(self.mounts.iterdir()) if p.is_dir() and not p.name.startswith(".")})
+        except OSError:
+            pass
+        return found
+
+    @property
+    def updates_dir(self) -> Path:
+        return self.config / "updates"
+
     @property
     def auth_dir(self) -> Path:
         return self.config / "auth"
+
+
+class Location(BaseModel):
+    """Fester Speicherort. Leere Vorgaben übernehmen die allgemeinen Einstellungen."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    id: str = Field(pattern=r"^[a-z0-9]{1,16}$")
+    name: str = Field(max_length=40)
+    drive: str = Field(default="", max_length=100)
+    folder: str = Field(default="", max_length=300)
+    output_format: AudioFormat | None = None
+    bitrate: Bitrate | None = None
+    filename_template: str = ""
+    fixed_artist: str = Field(default="", max_length=200)
+
+    @field_validator("name")
+    @classmethod
+    def _check_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Der Speicherort braucht einen Namen")
+        return value.strip()
+
+    @field_validator("drive")
+    @classmethod
+    def _check_drive(cls, value: str) -> str:
+        if "/" in value or value.startswith("."):
+            raise ValueError("Ungültiges Laufwerk")
+        return value
+
+    @field_validator("folder")
+    @classmethod
+    def _check_folder(cls, value: str) -> str:
+        parts = [part.strip() for part in value.replace("\\", "/").split("/") if part.strip()]
+        if any(part in {".", ".."} for part in parts):
+            raise ValueError("Im Unterordner sind . und .. nicht erlaubt")
+        return "/".join(sanitize_component(part) for part in parts)
+
+    @field_validator("filename_template")
+    @classmethod
+    def _check_template(cls, value: str) -> str:
+        return naming.validate_template(value) if value.strip() else ""
+
+    def overrides(self) -> dict[str, Any]:
+        """Nur die Werte, die an diesem Ort fest vorgegeben sind."""
+        return {key: value for key in ("output_format", "bitrate", "filename_template", "fixed_artist") if (value := getattr(self, key))}
 
 
 class Settings(BaseModel):
     """Alle in der Web-UI änderbaren Einstellungen."""
 
     model_config = ConfigDict(extra="ignore")
+
+    locations: list[Location] = Field(default_factory=lambda: [Location(id="standard", name="Musik")], min_length=1, max_length=20)
+    default_location: str = "standard"
 
     output_format: AudioFormat = "mp3"
     bitrate: Bitrate = "320k"
@@ -70,8 +135,10 @@ class Settings(BaseModel):
     name_case: naming.NameCase = "keep"
     name_ascii: bool = False
     name_spaces: naming.SpaceMode = "keep"
+    fixed_artist: str = Field(default="", max_length=200)
     on_exists: Literal["skip", "rename", "overwrite"] = "skip"
 
+    parallel_downloads: int = Field(default=3, ge=1, le=MAX_PARALLEL)
     rate_limit: str = "2M"
     min_delay_sec: float = Field(default=3.0, ge=0, le=3600)
     max_delay_sec: float = Field(default=10.0, ge=0, le=3600)
@@ -80,6 +147,9 @@ class Settings(BaseModel):
     backoff_max_sec: float = Field(default=600.0, ge=1, le=7200)
 
     default_theme: Theme = "dark"
+
+    update_channel: Literal["stable", "test"] = "stable"
+    update_check: bool = True
 
     spotify_client_id: str = Field(default="", max_length=128)
     spotify_client_secret: str = Field(default="", max_length=128)
@@ -104,8 +174,18 @@ class Settings(BaseModel):
             raise ValueError("Nur Buchstaben und Ziffern erlaubt")
         return value
 
+    def location(self, location_id: str | None = None) -> Location:
+        wanted = location_id or self.default_location
+        return next((entry for entry in self.locations if entry.id == wanted), self.locations[0])
+
     @model_validator(mode="after")
     def _check_ranges(self) -> "Settings":
+        if len({entry.id for entry in self.locations}) != len(self.locations):
+            raise ValueError("Speicherorte müssen eindeutig sein")
+        if len({entry.name.casefold() for entry in self.locations}) != len(self.locations):
+            raise ValueError("Es gibt bereits einen Speicherort mit diesem Namen")
+        if self.default_location not in {entry.id for entry in self.locations}:
+            self.default_location = self.locations[0].id
         if self.max_delay_sec < self.min_delay_sec:
             raise ValueError("Die maximale Pause muss mindestens so lang sein wie die minimale")
         if self.backoff_max_sec < self.backoff_base_sec:

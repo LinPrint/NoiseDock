@@ -1,7 +1,7 @@
 # Optionaler Login-Browser: ein echter Firefox im Container, bedienbar über den Webbrowser.
-# Klangdock liest daraus nur die Sitzungs-Cookies von YouTube und SoundCloud.
+# NoiseDock liest daraus nur die Sitzungs-Cookies von YouTube und SoundCloud.
 services:
-  klangdock:
+  noisedock:
     environment:
       LOGIN_BROWSER_PORT: ${LOGIN_BROWSER_PORT:-5800}
       LOGIN_BROWSER_URL: ${LOGIN_BROWSER_URL:-}
@@ -10,7 +10,7 @@ services:
 
   login-browser:
     image: jlesage/firefox:latest
-    container_name: klangdock-login
+    container_name: noisedock-login
     restart: "no"
     environment:
       TZ: ${TZ:-Europe/Zurich}

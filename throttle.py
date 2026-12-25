@@ -9,7 +9,7 @@ import threading
 from collections.abc import Callable
 from typing import TypeVar
 
-log = logging.getLogger("klangdock.throttle")
+log = logging.getLogger("noisedock.throttle")
 T = TypeVar("T")
 
 _RATE = re.compile(r"(\d+(?:\.\d+)?)([KMG]?)")
@@ -57,6 +57,35 @@ def is_retryable(exc: BaseException) -> bool:
 
 def is_rate_limited(exc: BaseException) -> bool:
     return bool(_RATE_LIMITED.search(str(exc)))
+
+
+class Bandwidth:
+    """Teilt das Limit auf alle gerade ladenden Aufträge auf, damit die Summe eingehalten wird."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._active: dict[str, Callable[[int | None], None]] = {}
+        self._total: int | None = None
+
+    def set_total(self, rate: int | None) -> None:
+        with self._lock:
+            self._total = rate
+            self._share()
+
+    def enter(self, key: str, apply: Callable[[int | None], None]) -> None:
+        with self._lock:
+            self._active[key] = apply
+            self._share()
+
+    def leave(self, key: str) -> None:
+        with self._lock:
+            if self._active.pop(key, None):
+                self._share()
+
+    def _share(self) -> None:
+        share = max(1024, self._total // len(self._active)) if self._total and self._active else None
+        for apply in self._active.values():
+            apply(share)
 
 
 class Throttle:

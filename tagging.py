@@ -18,7 +18,7 @@ from mutagen.wave import WAVE
 
 from naming import TrackMeta
 
-log = logging.getLogger("klangdock.audio")
+log = logging.getLogger("noisedock.audio")
 FFMPEG_TIMEOUT = 3600
 # Vorbis lehnt hohe feste Bitraten bei Mono ab, die Qualitätsstufen passen sich an.
 _VORBIS_QUALITY = {"auto": "7", "96k": "2", "128k": "4", "160k": "5", "192k": "6", "256k": "8", "320k": "9"}

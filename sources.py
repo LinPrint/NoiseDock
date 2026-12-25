@@ -5,6 +5,7 @@ from __future__ import annotations
 import concurrent.futures
 import logging
 import re
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,7 +18,7 @@ from yt_dlp.utils import DownloadCancelled, DownloadError
 
 from naming import TrackMeta
 
-log = logging.getLogger("klangdock.sources")
+log = logging.getLogger("noisedock.sources")
 
 Source = Literal["youtube", "soundcloud", "spotify"]
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -218,6 +219,10 @@ class YtDlp:
     def close(self) -> None:
         self._ydl.close()
 
+    def set_rate_limit(self, rate: int | None) -> None:
+        """Wirkt auch auf laufende Downloads: yt-dlp liest den Wert bei jedem Datenblock neu."""
+        self._ydl.params["ratelimit"] = rate
+
     def list(self, source: Source, url: str) -> Collection:
         """Liest Playlist oder Einzeltrack, ohne die Tracks selbst abzufragen."""
         with yt_dlp.YoutubeDL({**self._common, "extract_flat": True}) as ydl:
@@ -244,6 +249,9 @@ class YtDlp:
 
     def probe(self, url: str) -> dict[str, Any]:
         """Metadaten und Formatwahl ohne Download."""
+        if self._common["cookiefile"]:
+            # Die Premium-Formate mit 256 kbit/s gibt YouTube nur über YouTube Music heraus.
+            url = re.sub(r"^https://(?:www\.)?youtube\.com/watch", "https://music.youtube.com/watch", url)
         info = self._ydl.extract_info(url, download=False)
         if not info:
             raise SourceError("Keine Metadaten erhalten")
@@ -261,6 +269,47 @@ class YtDlp:
         if not files:
             raise SourceError("Der Download hat keine Datei erzeugt")
         return max(files, key=lambda p: p.stat().st_size)
+
+
+def library(service: Source, cookies: Path) -> list[dict[str, Any]]:
+    """Eigene Playlists des angemeldeten Kontos."""
+    options = {"quiet": True, "noprogress": True, "logger": _YtdlpLogger(), "extract_flat": True, "socket_timeout": 30,
+               "cookiefile": str(cookies), "allowed_extractors": [r"youtube.*", r"soundcloud.*"]}
+    with yt_dlp.YoutubeDL(options) as ydl:
+        if service == "youtube":
+            items = [{"title": "Videos, die ich mag", "url": "https://www.youtube.com/playlist?list=LL", "count": None},
+                     {"title": "Musik, die ich mag (YouTube Music)", "url": "https://music.youtube.com/playlist?list=LM", "count": None}]
+            page = "https://www.youtube.com/feed/playlists"
+        else:
+            permalink = soundcloud_profile(ydl)["permalink"]
+            items = [{"title": "Tracks, die ich mag", "url": f"https://soundcloud.com/{permalink}/likes", "count": None}]
+            page = f"https://soundcloud.com/{permalink}/sets"
+        info = ydl.extract_info(page, download=False) or {}
+        entries = [entry for entry in info.get("entries") or [] if entry]
+    known = {item["url"] for item in items}
+    for entry in entries:
+        try:
+            _source, url = parse_url(str(entry.get("url") or entry.get("webpage_url") or ""))
+        except SourceError:
+            continue
+        if url in known or not ("list=" in url or "/sets/" in url):
+            continue
+        known.add(url)
+        items.append({"title": str(entry.get("title") or url), "url": url, "count": entry.get("playlist_count") or entry.get("track_count")})
+    return items
+
+
+def soundcloud_profile(ydl: yt_dlp.YoutubeDL) -> dict[str, Any]:
+    """Eigenes Profil. yt-dlp ergänzt dabei die nötige Client-Kennung."""
+    extractor = ydl.get_info_extractor("Soundcloud")
+    extractor.initialize()
+    headers = extractor._HEADERS
+    if not headers:
+        raise SourceError("SoundCloud lehnt die Anmeldung ab. Bitte neu anmelden.")
+    profile = extractor._call_api("https://api-v2.soundcloud.com/me", None, "Profil lesen", headers=headers)
+    if not isinstance(profile, dict) or not re.fullmatch(r"[\w-]+", str(profile.get("permalink") or "")):
+        raise SourceError("SoundCloud lieferte kein Profil")
+    return profile
 
 
 def split_title(title: str) -> tuple[str, str]:
@@ -318,6 +367,7 @@ class Spotify:
         self._credentials: tuple[str, str] | None = None
         self._providers: list[Any] = []
         self._pool = concurrent.futures.ThreadPoolExecutor(thread_name_prefix="spotify")
+        self._setup = threading.Lock()
 
     def _call(self, action: Callable[[], Any], what: str) -> Any:
         """spotdl kennt keine durchgehenden Timeouts, deshalb hier ein harter Deckel."""
@@ -331,6 +381,15 @@ class Spotify:
             raise TimeoutError(f"{what}: Zeitüberschreitung") from exc
 
     def _prepare(self, client_id: str, client_secret: str) -> None:
+        # spotdl hält einen einzigen globalen Client, parallele Aufträge dürfen ihn nicht doppelt anlegen.
+        if not self._setup.acquire(timeout=SPOTIFY_TIMEOUT):
+            raise TimeoutError("Spotify: Zeitüberschreitung")
+        try:
+            self._connect(client_id, client_secret)
+        finally:
+            self._setup.release()
+
+    def _connect(self, client_id: str, client_secret: str) -> None:
         # Import erst bei Bedarf: spotdl lädt viele Module.
         from spotdl.providers.audio import YouTube, YouTubeMusic
         from spotdl.utils.config import SPOTIFY_OPTIONS
@@ -406,5 +465,5 @@ def meta_from_song(song: Any, ref: TrackRef) -> TrackMeta:
 
 __all__ = [
     "Collection", "DownloadCancelled", "DownloadError", "Source", "SourceError", "Spotify", "TrackRef", "YtDlp",
-    "friendly_error", "meta_from_info", "meta_from_song", "parse_url", "split_title",
+    "friendly_error", "library", "meta_from_info", "meta_from_song", "parse_url", "soundcloud_profile", "split_title",
 ]

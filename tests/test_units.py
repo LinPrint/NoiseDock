@@ -10,11 +10,11 @@ import pytest
 
 import naming
 from accounts import AccountError, AccountStore
-from config import SECRET_PLACEHOLDER, ConfigStore
+from config import SECRET_PLACEHOLDER, ConfigStore, Location, Settings
 from nas_storage import StorageError, check_target, resolve_inside, sanitize_component, store_file
 from naming import NameOptions, TrackMeta, render, validate_template
-from sources import SourceError, TrackRef, meta_from_info, parse_url, split_title
-from throttle import Cancelled, Throttle, is_retryable, parse_rate
+from sources import SourceError, TrackRef, library, meta_from_info, parse_url, split_title
+from throttle import Bandwidth, Cancelled, Throttle, is_retryable, parse_rate
 
 FULL = "{album_artist}/{album}/{track:02d} - {artist} - {title}.{ext}"
 
@@ -70,6 +70,19 @@ def test_rates():
     for bad in ("schnell", "-1M", "5", "0K"):
         with pytest.raises(ValueError):
             parse_rate(bad)
+
+
+def test_bandwidth_is_shared():
+    rates = {}
+    bandwidth = Bandwidth()
+    bandwidth.set_total(2_000_000)
+    bandwidth.enter("a", lambda r: rates.update(a=r))
+    bandwidth.enter("b", lambda r: rates.update(b=r))
+    assert rates == {"a": 1_000_000, "b": 1_000_000}
+    bandwidth.leave("b")
+    assert rates["a"] == 2_000_000
+    bandwidth.set_total(None)
+    assert rates["a"] is None
 
 
 def _throttle(cancel, **kw):
@@ -159,6 +172,30 @@ def test_config(tmp_path):
     assert (tmp_path / "config.json.defekt").exists()
 
 
+def test_locations(tmp_path):
+    base = {"id": "a1", "name": "Hörbücher"}
+    entry = Location(**base, folder="Hör:bücher/ Krimi ", output_format="m4a", fixed_artist="Fest")
+    assert entry.folder == "Hör-bücher/Krimi" and entry.overrides() == {"output_format": "m4a", "fixed_artist": "Fest"}
+    for bad in ({"folder": "../x"}, {"drive": "../x"}, {"name": " "}, {"filename_template": "{nix}"}):
+        with pytest.raises(ValueError):
+            Location(**{**base, **bad})
+    settings = Settings(locations=[Location(**base)], default_location="weg")
+    assert settings.default_location == "a1" and settings.location("unbekannt").id == "a1"
+    with pytest.raises(ValueError):
+        Settings(locations=[Location(**base), Location(id="b", name="hörbücher")])
+    with pytest.raises(ValueError):
+        Settings(locations=[])
+
+
+def test_library(monkeypatch, tmp_path):
+    feed = [{"url": "https://www.youtube.com/playlist?list=PLeins", "title": "Eins"}, {"url": "https://www.youtube.com/@kanal", "title": "x"},
+            {"url": "https://www.youtube.com/playlist?list=LL", "title": "doppelt"}, None]
+    monkeypatch.setattr("sources.yt_dlp.YoutubeDL.extract_info", lambda *_a, **_k: {"entries": feed})
+    file = tmp_path / "c.txt"
+    file.write_text("# Netscape HTTP Cookie File\n")
+    assert [i["title"] for i in library("youtube", file)] == ["Videos, die ich mag", "Musik, die ich mag (YouTube Music)", "Eins"]
+
+
 LOGIN = [(".youtube.com", "LOGIN_INFO"), (".youtube.com", "SAPISID"), (".google.com", "SID"), (".soundcloud.com", "oauth_token")]
 
 
@@ -187,7 +224,7 @@ def test_accounts_cookies(tmp_path):
         copy.write_text(copy.read_text().replace("neu", "zombie"))
     assert not file.exists()
     store.import_token("OAuth 2-123456-789-abcDEF")
-    assert store.soundcloud_token() == "2-123456-789-abcDEF"
+    assert "oauth_token\t2-123456-789-abcDEF" in (tmp_path / "auth/soundcloud.cookies.txt").read_text()
     with pytest.raises(AccountError):
         store.import_token("a\tb\nc-------------")
 

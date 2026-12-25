@@ -9,11 +9,11 @@ import re
 import shutil
 import unicodedata
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
-log = logging.getLogger("klangdock.storage")
+log = logging.getLogger("noisedock.storage")
 
 # Auf SMB/Windows verboten: < > : " / \ | ? * und Steuerzeichen.
 _REPLACEMENTS = str.maketrans({":": "-", '"': "'", "/": "-", "\\": "-", "|": "-", "<": "(", ">": ")", "?": "", "*": ""})
@@ -75,7 +75,7 @@ def check_target(path: Path, marker: str = "") -> TargetStatus:
                 False, f"Markerdatei „{marker}“ fehlt. Die NAS-Freigabe ist vermutlich nicht gemountet.",
                 shown, fs, network,
             )
-        probe = path / f".klangdock-{uuid.uuid4().hex}.tmp"
+        probe = path / f".noisedock-{uuid.uuid4().hex}.tmp"
         try:
             probe.write_bytes(b"ok")
         finally:
@@ -97,6 +97,22 @@ def check_target(path: Path, marker: str = "") -> TargetStatus:
     if usage.free < MIN_FREE_BYTES:
         return TargetStatus(False, "Weniger als 200 MB frei.", shown, fs, network, usage.free, usage.total)
     return TargetStatus(True, "Erreichbar und beschreibbar", shown, fs, network, usage.free, usage.total)
+
+
+def check_location(base: Path, folder: str, marker: str = "", create: bool = False) -> TargetStatus:
+    """Prüft einen Speicherort. Der Unterordner darf fehlen, sein Laufwerk nicht."""
+    status = check_target(base, marker)
+    path = base / folder
+    if not status.ok or not folder:
+        return replace(status, path=str(path))
+    if not path.exists():
+        if not create:
+            return replace(status, path=str(path), message="Bereit, der Ordner entsteht beim ersten Download")
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            return TargetStatus(False, f"Ordner konnte nicht angelegt werden: {exc.strerror}", str(path), status.filesystem, status.is_network)
+    return check_target(path)
 
 
 def truncate_bytes(text: str, limit: int) -> str:

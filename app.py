@@ -11,6 +11,8 @@ import logging
 import logging.handlers
 import os
 import secrets
+import sys
+import tempfile
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -30,15 +32,17 @@ from pydantic import BaseModel, Field, ValidationError
 import naming
 import tagging
 from accounts import SERVICES, AccountError, AccountStore, Service
-from config import BITRATES, FORMATS, LOSSLESS_FORMATS, RATE_PRESETS, THEMES, AudioFormat, Bitrate, ConfigStore, Paths
+from config import BITRATES, FORMATS, LOSSLESS_FORMATS, MAX_PARALLEL, RATE_PRESETS, THEMES, AudioFormat, Bitrate, ConfigStore, Paths
 from downloader import Job, JobManager
-from nas_storage import check_target
-from sources import SourceError, friendly_error
+from sources import SourceError, friendly_error, library, soundcloud_profile
+from updater import CHECK_INTERVAL, Component, UpdateError, Updater
+from version import VERSION
 
 BASE = Path(__file__).resolve().parent
-APP_VERSION = "1.0.0"
-MAX_LINKS = 50
-log = logging.getLogger("klangdock")
+MAX_LINKS = 200
+RESTART_CODE = 75  # Zeichen an launcher.py: neu starten
+CONFIRM_AFTER = 5
+log = logging.getLogger("noisedock")
 
 
 class EventBus:
@@ -105,7 +109,7 @@ class BusLogHandler(logging.Handler):
 
 
 def setup_logging(paths: Paths, bus: EventBus) -> None:
-    root = logging.getLogger("klangdock")
+    root = logging.getLogger("noisedock")
     root.handlers.clear()
     root.setLevel(logging.DEBUG if os.environ.get("LOG_LEVEL", "").upper() == "DEBUG" else logging.INFO)
     root.propagate = False
@@ -114,7 +118,7 @@ def setup_logging(paths: Paths, bus: EventBus) -> None:
     try:
         paths.logs.mkdir(parents=True, exist_ok=True)
         handlers.append(logging.handlers.RotatingFileHandler(
-            paths.logs / "klangdock.log", maxBytes=2 * 1024**2, backupCount=5, encoding="utf-8"))
+            paths.logs / "noisedock.log", maxBytes=2 * 1024**2, backupCount=5, encoding="utf-8"))
     except OSError as exc:
         print(f"Logdatei nicht beschreibbar, es wird nur auf die Konsole protokolliert: {exc}")
     for handler in handlers:
@@ -131,6 +135,7 @@ class JobRequest(BaseModel):
     output_format: AudioFormat | None = None
     bitrate: Bitrate | None = None
     ignore_archive: bool = False
+    location: str | None = Field(default=None, max_length=16)
 
 
 class PreviewRequest(BaseModel):
@@ -143,6 +148,10 @@ class PreviewRequest(BaseModel):
 
 class CookieRequest(BaseModel):
     cookies: str = Field(min_length=1, max_length=2_000_000)
+
+
+class UpdateRequest(BaseModel):
+    version: str = Field(min_length=1, max_length=40)
 
 
 class TokenRequest(BaseModel):
@@ -167,19 +176,25 @@ def create_app(paths: Paths | None = None) -> FastAPI:
     accounts = AccountStore(paths.auth_dir, paths.login_profile)
     marker = os.environ.get("NAS_MARKER_FILE", "").strip()
     jobs = JobManager(paths, config, accounts, bus.emit, marker)
+    updater = Updater(paths.updates_dir, paths.config_file, os.environ.get("UPDATE_REPO") or "LinPrint/noisedock",
+                      os.environ.get("UPDATE_TOKEN", ""), bus.emit)
     password = os.environ.get("APP_PASSWORD", "")
     username = os.environ.get("APP_USER", "") or "admin"
     ffmpeg: dict[str, str | None] = {"version": None}
 
     def system_status() -> dict[str, Any]:
-        target = check_target(paths.music, marker)
+        settings = config.get()
+        locations = [{**entry.model_dump(), "is_default": entry.id == settings.location().id, "archived": len(jobs.archive(entry)),
+                      "status": jobs.check(entry).to_dict()} for entry in settings.locations]
         return {
-            "app_version": APP_VERSION,
+            "app_version": VERSION,
+            "stats": jobs.stats(),
             "ffmpeg": {"ok": bool(ffmpeg["version"]), "version": ffmpeg["version"]},
-            "target": target.to_dict(),
-            "archive_count": len(jobs.archive),
+            "locations": locations,
+            "drives": [{"id": key, "path": str(path)} for key, path in paths.drives().items()],
             "versions": {"yt-dlp": _package_version("yt-dlp"), "spotdl": _package_version("spotdl")},
             "accounts": account_status(),
+            "updates": [c["label"] for c in updater.info(config.get().update_channel)["components"].values() if c["available"]],
         }
 
     def account_status() -> dict[str, Any]:
@@ -192,6 +207,16 @@ def create_app(paths: Paths | None = None) -> FastAPI:
             },
         }
 
+    async def update_loop() -> None:
+        """Bestätigt ein frisches Update und sucht danach einmal täglich nach neuen Versionen."""
+        await asyncio.sleep(CONFIRM_AFTER)
+        await asyncio.to_thread(updater.confirm)
+        while True:
+            if config.get().update_check:
+                await asyncio.to_thread(updater.check)
+                bus.emit("update", updater.info(config.get().update_channel)["progress"])
+            await asyncio.sleep(CHECK_INTERVAL)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         bus.attach(asyncio.get_running_loop())
@@ -200,19 +225,22 @@ def create_app(paths: Paths | None = None) -> FastAPI:
             log.info("ffmpeg %s bereit", ffmpeg["version"])
         else:
             log.error("ffmpeg oder ffprobe fehlt, Konvertierung ist nicht möglich")
-        target = await asyncio.to_thread(check_target, paths.music, marker)
-        log.log(logging.INFO if target.ok else logging.ERROR, "Ziel %s: %s", target.path, target.message)
+        for entry in config.get().locations:
+            target = await asyncio.to_thread(jobs.check, entry)
+            log.log(logging.INFO if target.ok else logging.ERROR, "Speicherort %s (%s): %s", entry.name, target.path, target.message)
         jobs.start()
+        background = asyncio.create_task(update_loop())
         try:
             yield
         finally:
+            background.cancel()
             bus.close()
             await asyncio.to_thread(jobs.stop)
 
-    app = FastAPI(title="Klangdock", version=APP_VERSION, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="NoiseDock", version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.jobs, app.state.bus, app.state.config, app.state.accounts = jobs, bus, config, accounts
     app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
-    templates = Jinja2Templates(directory=BASE / "templates")
+    templates = app.state.templates = Jinja2Templates(directory=BASE / "templates")
 
     def authorized(request: Request) -> bool:
         if not password:
@@ -231,9 +259,9 @@ def create_app(paths: Paths | None = None) -> FastAPI:
     @app.middleware("http")
     async def guard(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
         if request.url.path != "/api/health" and not authorized(request):
-            return Response("Anmeldung erforderlich", 401, {"WWW-Authenticate": 'Basic realm="Klangdock", charset="UTF-8"'})
+            return Response("Anmeldung erforderlich", 401, {"WWW-Authenticate": 'Basic realm="NoiseDock", charset="UTF-8"'})
         # Fremde Webseiten können diesen Header nicht ohne CORS-Freigabe setzen (CSRF-Schutz).
-        if request.method not in {"GET", "HEAD"} and request.headers.get("x-requested-with") != "klangdock":
+        if request.method not in {"GET", "HEAD"} and request.headers.get("x-requested-with") != "noisedock":
             return JSONResponse({"detail": "Anfrage abgelehnt"}, 403)
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -264,7 +292,7 @@ def create_app(paths: Paths | None = None) -> FastAPI:
     @app.get("/", response_class=HTMLResponse)
     async def index(request: Request) -> Response:
         return templates.TemplateResponse(request, "index.html", {
-            "version": APP_VERSION, "default_theme": config.get().default_theme,
+            "version": VERSION, "default_theme": config.get().default_theme,
         })
 
     @app.get("/api/health")
@@ -281,7 +309,7 @@ def create_app(paths: Paths | None = None) -> FastAPI:
             client = bus.subscribe()
             try:
                 yield "retry: 3000\n\n"
-                yield format_sse("snapshot", {"jobs": jobs.list(), "logs": list(bus.logs)})
+                yield format_sse("snapshot", {"jobs": jobs.list(), "stats": jobs.stats(), "logs": list(bus.logs)})
                 while not await request.is_disconnected():
                     try:
                         message = await asyncio.wait_for(client.get(), timeout=15)
@@ -304,19 +332,25 @@ def create_app(paths: Paths | None = None) -> FastAPI:
             "settings": config.get().public_dict(),
             "options": {
                 "formats": FORMATS, "lossless": LOSSLESS_FORMATS, "bitrates": BITRATES, "themes": THEMES,
-                "rate_presets": RATE_PRESETS, "templates": naming.TEMPLATE_PRESETS, "fields": naming.FIELDS,
+                "rate_presets": RATE_PRESETS, "max_parallel": MAX_PARALLEL, "templates": naming.TEMPLATE_PRESETS, "fields": naming.FIELDS,
             },
         }
 
     @app.put("/api/config")
     def write_config(changes: dict[str, Any]) -> dict[str, Any]:
         try:
-            return {"settings": config.update(changes).public_dict()}
+            settings = config.update(changes)
+            jobs.apply_settings()
+            return {"settings": settings.public_dict()}
         except ValidationError as exc:
             error = exc.errors()[0]
-            message = error["msg"].removeprefix("Value error, ")
-            location = f"{error['loc'][0]}: " if error["loc"] and error["type"] != "value_error" else ""
-            raise HTTPException(422, f"{location}{message}") from exc
+            limits = error.get("ctx") or {}
+            message = {
+                "greater_than_equal": f"Wert ist zu klein, mindestens {limits.get('ge')}",
+                "less_than_equal": f"Wert ist zu gross, höchstens {limits.get('le')}",
+                "value_error": error["msg"].removeprefix("Value error, "),
+            }.get(error["type"], f"Ungültiger Wert bei {error['loc'][0] if error['loc'] else 'Einstellungen'}")
+            raise HTTPException(422, message) from exc
         except OSError as exc:
             log.error("Konfiguration nicht speicherbar: %s", exc)
             raise HTTPException(500, "Konfiguration konnte nicht gespeichert werden. Rechte des Config-Volumes prüfen.") from exc
@@ -335,15 +369,19 @@ def create_app(paths: Paths | None = None) -> FastAPI:
     def create_jobs(body: JobRequest) -> dict[str, Any]:
         if not ffmpeg["version"]:
             raise HTTPException(503, "ffmpeg fehlt, es sind keine Downloads möglich")
-        target = check_target(paths.music, marker)
+        settings = config.get()
+        if body.location and body.location not in {entry.id for entry in settings.locations}:
+            raise HTTPException(422, "Diesen Speicherort gibt es nicht mehr")
+        location = settings.location(body.location)
+        target = jobs.check(location)
         if not target.ok:
-            raise HTTPException(503, f"Ziel nicht bereit: {target.message}")
+            raise HTTPException(503, f"Speicherort „{location.name}“ nicht bereit: {target.message}")
         overrides = {k: v for k in ("output_format", "bitrate") if (v := getattr(body, k)) is not None}
         created: list[str] = []
         errors: list[dict[str, str]] = []
         for url in dict.fromkeys(u.strip() for u in body.urls if u.strip()):
             try:
-                created.append(jobs.add(url, overrides, body.ignore_archive).id)
+                created.append(jobs.add(url, overrides, body.ignore_archive, location.id).id)
             except SourceError as exc:
                 errors.append({"url": url[:300], "message": str(exc)})
         return {"created": created, "errors": errors}
@@ -362,6 +400,42 @@ def create_app(paths: Paths | None = None) -> FastAPI:
     def clear_jobs() -> dict[str, bool]:
         jobs.remove_finished()
         return {"ok": True}
+
+    # --- Updates ------------------------------------------------------------------
+
+    def restart() -> None:
+        app.state.restart_requested = True
+        if server := getattr(app.state, "server", None):
+            server.should_exit = True
+
+    def update_action(action: Callable[[], None]) -> dict[str, bool]:
+        if jobs.busy():
+            raise HTTPException(409, "Es läuft noch ein Auftrag. Bitte abwarten oder abbrechen, das Update startet NoiseDock neu.")
+        try:
+            action()
+        except UpdateError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(500, "Update-Ordner ist nicht beschreibbar. Rechte des Config-Volumes prüfen.") from exc
+        return {"ok": True}
+
+    @app.get("/api/update")
+    def update_info(check: bool = False) -> dict[str, Any]:
+        if check:
+            updater.check(force=True)
+        return updater.info(config.get().update_channel)
+
+    @app.get("/api/update/{component}/releases")
+    def update_releases(component: Component) -> dict[str, Any]:
+        return {"releases": updater.releases(component, config.get().update_channel)}
+
+    @app.post("/api/update/rollback")
+    def update_rollback() -> dict[str, bool]:
+        return update_action(lambda: updater.rollback(restart))
+
+    @app.post("/api/update/{component}")
+    def update_install(component: Component, body: UpdateRequest) -> dict[str, bool]:
+        return update_action(lambda: updater.start(component, body.version, config.get().update_channel, restart))
 
     # --- Konten -------------------------------------------------------------------
 
@@ -390,38 +464,71 @@ def create_app(paths: Paths | None = None) -> FastAPI:
     def logout(service: Service) -> dict[str, Any]:
         return account_action(lambda: accounts.logout(service))
 
+    def with_account(service: Service, action: Callable[[Path], Any]) -> Any:
+        """Führt eine Abfrage mit der gespeicherten Anmeldung aus."""
+        if not accounts.status(service)["logged_in"]:
+            raise HTTPException(409, "Nicht angemeldet")
+        try:
+            with accounts.session(service) as cookies:
+                return action(cookies)
+        except Exception as exc:
+            log.warning("%s-Konto: %s", service, friendly_error(exc))
+            raise HTTPException(502, friendly_error(exc)) from exc
+
     @app.post("/api/accounts/{service}/test")
     def test_login(service: Service) -> dict[str, str]:
-        try:
-            if service == "soundcloud":
-                return {"message": f"Angemeldet als {accounts.test_soundcloud()}"}
-            if not accounts.status("youtube")["logged_in"]:
-                raise AccountError("Nicht angemeldet")
-            with accounts.session("youtube") as cookies:
+        def probe(cookies: Path) -> str:
+            options = {"quiet": True, "no_warnings": True, "extract_flat": True, "playlist_items": "1",
+                       "socket_timeout": 20, "cookiefile": str(cookies), "logger": logging.getLogger("yt-dlp-test")}
+            with yt_dlp.YoutubeDL(options) as ydl:
+                if service == "soundcloud":
+                    return f"Angemeldet als {soundcloud_profile(ydl).get('username') or 'SoundCloud-Konto'}"
                 # „Videos, die ich mag“ ist nur mit gültiger Anmeldung lesbar.
-                options = {"quiet": True, "no_warnings": True, "extract_flat": True, "playlist_items": "1",
-                           "socket_timeout": 20, "cookiefile": str(cookies), "logger": logging.getLogger("yt-dlp-test")}
-                with yt_dlp.YoutubeDL(options) as ydl:
-                    ydl.extract_info("https://www.youtube.com/playlist?list=LL", download=False)
-            return {"message": "Anmeldung funktioniert"}
-        except AccountError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        except Exception as exc:
-            log.warning("YouTube-Login konnte nicht bestätigt werden: %s", friendly_error(exc))
-            raise HTTPException(502, f"YouTube konnte die Anmeldung nicht bestätigen: {friendly_error(exc)}") from exc
+                ydl.extract_info("https://www.youtube.com/playlist?list=LL", download=False)
+                return "Anmeldung funktioniert"
+
+        return {"message": with_account(service, probe)}
+
+    @app.get("/api/accounts/{service}/playlists")
+    def list_playlists(service: Service) -> dict[str, Any]:
+        return {"playlists": with_account(service, lambda cookies: library(service, cookies))}
 
     return app
 
 
-def main() -> None:
+def selftest() -> None:
+    """Prüft in einer Wegwerf-Umgebung, ob diese Version samt yt-dlp startfähig ist."""
+    with tempfile.TemporaryDirectory() as temp:
+        for name in ("MUSIC_DIR", "CONFIG_DIR", "LOG_DIR", "WORK_DIR", "LOGIN_PROFILE_DIR", "MOUNTS_DIR"):
+            os.environ[name] = str(Path(temp) / name.lower())
+        application = create_app()
+        application.state.templates.get_template("index.html")
+        for name in ("app.js", "styles.css"):
+            (BASE / "static" / name).read_bytes()
+        with yt_dlp.YoutubeDL({"quiet": True, "allowed_extractors": ["youtube.*", "soundcloud.*"]}):
+            pass
+    print(json.dumps({"app": VERSION, "ytdlp": _package_version("yt-dlp")}))
+
+
+def main() -> int:
     import uvicorn
 
-    os.umask(int(os.environ.get("UMASK", "002"), 8))
-    started = time.strftime("%Y-%m-%d %H:%M")
-    print(f"Klangdock {APP_VERSION} startet ({started})")
-    uvicorn.run(create_app(), host=os.environ.get("APP_HOST", "0.0.0.0"), port=int(os.environ.get("APP_PORT") or 8080),
-                log_level="warning", timeout_graceful_shutdown=3)
+    if "--selftest" in sys.argv:
+        selftest()
+        return 0
+    os.umask(int(os.environ.get("UMASK") or "002", 8))
+    print(f"NoiseDock {VERSION} startet ({time.strftime('%Y-%m-%d %H:%M')})", flush=True)
+    application = create_app()
+    server = uvicorn.Server(uvicorn.Config(
+        application, host=os.environ.get("APP_HOST", "0.0.0.0"), port=int(os.environ.get("APP_PORT") or 8080),
+        log_level="warning", timeout_graceful_shutdown=3,
+    ))
+    application.state.server = server
+    server.run()
+    if not server.started:
+        return 1
+    return RESTART_CODE if getattr(application.state, "restart_requested", False) else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -19,17 +19,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-import requests
-
 from config import write_private
 
-log = logging.getLogger("klangdock.accounts")
+log = logging.getLogger("noisedock.accounts")
 
 Service = Literal["youtube", "soundcloud"]
 SERVICES: tuple[Service, ...] = ("youtube", "soundcloud")
 _DOMAINS: dict[str, str] = {"youtube": "youtube.com", "soundcloud": "soundcloud.com"}
 _LABELS: dict[str, str] = {"youtube": "YouTube", "soundcloud": "SoundCloud"}
-_HEADER = "# Netscape HTTP Cookie File\n# Von Klangdock verwaltet. Nicht weitergeben!\n\n"
+_HEADER = "# Netscape HTTP Cookie File\n# Von NoiseDock verwaltet. Nicht weitergeben!\n\n"
 _YEAR = 365 * 24 * 3600
 
 
@@ -198,30 +196,3 @@ class AccountStore:
             return {"service": service, "logged_in": False, "expired": False, "saved_at": None}
         expired = _missing_login(service, cookies)
         return {"service": service, "logged_in": not expired, "expired": expired, "saved_at": saved_at}
-
-    def soundcloud_token(self) -> str | None:
-        try:
-            cookies = parse_netscape(self._file("soundcloud").read_text(encoding="utf-8"))
-        except OSError:
-            return None
-        return next((c.value for c in cookies if c.name == "oauth_token"), None)
-
-    def test_soundcloud(self) -> str:
-        """Fragt das eigene Profil ab. Liefert den Benutzernamen."""
-        token = self.soundcloud_token()
-        if not token:
-            raise AccountError("Nicht angemeldet")
-        try:
-            response = requests.get(
-                "https://api-v2.soundcloud.com/me", headers={"Authorization": f"OAuth {token}"}, timeout=20
-            )
-        except requests.RequestException as exc:
-            raise AccountError("SoundCloud ist gerade nicht erreichbar") from exc
-        if response.status_code == 401:
-            raise AccountError("SoundCloud lehnt die Anmeldung ab. Bitte neu anmelden.")
-        if not response.ok:
-            raise AccountError(f"SoundCloud konnte die Anmeldung nicht bestätigen (HTTP {response.status_code})")
-        try:
-            return str(response.json().get("username") or "SoundCloud-Konto")
-        except ValueError as exc:
-            raise AccountError("Unerwartete Antwort von SoundCloud") from exc

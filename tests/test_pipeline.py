@@ -15,7 +15,7 @@ from app import create_app
 from config import Paths
 from sources import Collection, TrackRef, YtDlp
 
-HEADERS = {"X-Requested-With": "klangdock"}
+HEADERS = {"X-Requested-With": "noisedock"}
 PLAYLIST = "https://www.youtube.com/playlist?list=PLtest"
 
 
@@ -56,7 +56,7 @@ def client(tmp_path, monkeypatch):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     LocalYtDlp.base = f"http://127.0.0.1:{server.server_port}"
     monkeypatch.setattr(downloader, "YtDlp", LocalYtDlp)
-    for name in ("MUSIC_DIR", "CONFIG_DIR", "LOG_DIR", "WORK_DIR", "LOGIN_PROFILE_DIR"):
+    for name in ("MUSIC_DIR", "CONFIG_DIR", "LOG_DIR", "WORK_DIR", "LOGIN_PROFILE_DIR", "MOUNTS_DIR"):
         monkeypatch.setenv(name, str(tmp_path / name.lower()))
     monkeypatch.setenv("no_proxy", "127.0.0.1")
     monkeypatch.delenv("APP_PASSWORD", raising=False)
@@ -102,6 +102,25 @@ def test_formats_tags_and_isolation(client, tmp_path, fmt):
     assert not any((tmp_path / "work_dir/jobs").iterdir())
 
 
+def test_locations(client, tmp_path):
+    """Zweiter Speicherort mit festen Vorgaben, eigenem Archiv und eigenem Laufwerk."""
+    (tmp_path / "mounts_dir/usb").mkdir(parents=True)
+    places = [{"id": "standard", "name": "Musik"}, {"id": "b2", "name": "Auto", "drive": "usb", "folder": "Fahrt", "output_format": "ogg",
+              "bitrate": "128k", "filename_template": "{artist}/{title}", "fixed_artist": "Fester Name"}, {"id": "c3", "name": "Weg", "drive": "fehlt"}]
+    assert client.put("/api/config", json={"locations": places}).status_code == 200
+    assert run_job(client).tracks[0].state == "done"
+    job = run_job(client, location="b2")
+    assert [t.state for t in job.tracks] == ["done", "failed", "done"]
+    files = sorted(p.relative_to(tmp_path / "mounts_dir").as_posix() for p in (tmp_path / "mounts_dir").rglob("*.*"))
+    assert files == ["usb/Fahrt/Fester Name/Dritter Song.ogg", "usb/Fahrt/Fester Name/Erster Song.ogg"]
+    assert File(tmp_path / "mounts_dir" / files[0])["artist"] == ["Fester Name"]
+    assert run_job(client, location="b2", output_format="mp3").tracks[0].state == "skipped"
+    assert "nicht eingehängt" in client.post("/api/jobs", json={"urls": [PLAYLIST], "location": "c3"}).json()["detail"]
+    assert client.post("/api/jobs", json={"urls": [PLAYLIST], "location": "nix"}).status_code == 422
+    states = client.get("/api/status").json()
+    assert [entry["status"]["ok"] for entry in states["locations"]] == [True, True, False] and [d["id"] for d in states["drives"]] == ["", "usb"]
+
+
 def test_retry_and_rename(client, tmp_path):
     client.put("/api/config", json={"on_exists": "rename"})
     (tmp_path / "music_dir/Band - Erster Song.mp3").write_bytes(b"alt")
@@ -123,11 +142,33 @@ def test_cancel_during_pause(client):
     assert job.state == "cancelled" and [t.state for t in job.tracks] == ["done", "cancelled", "cancelled"]
 
 
+def test_parallel_jobs(client):
+    """Zwei Aufträge laufen gleichzeitig, der dritte wartet; gleiche Tracks lädt nur einer."""
+    client.put("/api/config", json={"parallel_downloads": 2, "min_delay_sec": 60, "max_delay_sec": 60})
+    urls = [f"https://www.youtube.com/playlist?list=PL{n}" for n in range(3)]
+    ids = client.post("/api/jobs", json={"urls": urls}).json()["created"]
+    jobs = [client.app.state.jobs.get(i) for i in ids]
+    deadline = time.monotonic() + 20
+    while sum(j.state == "waiting" for j in jobs) < 2 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert [j.state for j in jobs] == ["waiting", "waiting", "queued"]
+    first = {j.tracks[0].state for j in jobs[:2]}
+    assert "done" in first and first <= {"done", "skipped"}
+    client.put("/api/config", json={"parallel_downloads": 3})
+    while jobs[2].state == "queued" and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert jobs[2].state != "queued"
+    assert sum(j.received for j in jobs) > 0
+    for i in ids:
+        client.post(f"/api/jobs/{i}/cancel")
+        assert wait(client, i, 5).state == "cancelled"
+
+
 def test_target_missing(client, tmp_path):
     (tmp_path / "music_dir").rmdir()
     response = client.post("/api/jobs", json={"urls": [PLAYLIST]})
     assert response.status_code == 503 and "existiert nicht" in response.json()["detail"]
-    assert client.get("/api/status").json()["target"]["ok"] is False
+    assert client.get("/api/status").json()["locations"][0]["status"]["ok"] is False
 
 
 def test_api_guards(client, monkeypatch):
@@ -136,7 +177,7 @@ def test_api_guards(client, monkeypatch):
     assert client.put("/api/config", json={"rate_limit": "viel"}).json()["detail"].startswith("Ungültiges Bandbreitenlimit")
     bad = client.post("/api/accounts/soundcloud/token", json={"token": "x" * 700})
     assert bad.status_code == 422 and "xxx" not in bad.text
-    assert "Klangdock" in client.get("/").text
+    assert "NoiseDock" in client.get("/").text
 
 
 def test_password(client, monkeypatch):

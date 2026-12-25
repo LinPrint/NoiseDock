@@ -1,6 +1,6 @@
 FROM python:3.12-slim
 
-LABEL org.opencontainers.image.title="Klangdock" \
+LABEL org.opencontainers.image.title="NoiseDock" \
       org.opencontainers.image.description="Lokaler Audio-Downloader und -Konverter mit Web-UI"
 
 ENV PYTHONUNBUFFERED=1 \
@@ -35,4 +35,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD ["python", "-c", "import os,urllib.request as u; u.urlopen('http://127.0.0.1:%s/api/health' % (os.environ.get('APP_PORT') or 8080), timeout=4)"]
 
 ENTRYPOINT ["tini", "--", "docker-entrypoint.sh"]
-CMD ["python", "app.py"]
+CMD ["python", "launcher.py"]

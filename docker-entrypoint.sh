@@ -4,7 +4,7 @@ set -eu
 
 PUID="${PUID:-1000}"
 PGID="${PGID:-1000}"
-export HOME=/tmp/klangdock-home
+export HOME=/tmp/noisedock-home
 
 case "$PUID$PGID" in
     *[!0-9]*) echo "PUID und PGID müssen Zahlen sein" >&2; exit 1 ;;
@@ -16,8 +16,8 @@ if [ "$(id -u)" != "0" ]; then
     exec "$@"
 fi
 
-mkdir -p "$HOME" /tmp/klangdock
-chown -R "$PUID:$PGID" "$HOME" /tmp/klangdock
+mkdir -p "$HOME" /tmp/noisedock
+chown -R "$PUID:$PGID" "$HOME" /tmp/noisedock
 # Nur eigene Verzeichnisse anpassen. Der Musikordner auf dem NAS bleibt unangetastet.
 chown -R "$PUID:$PGID" "${CONFIG_DIR:-/data/config}" "${LOG_DIR:-/app/logs}" \
     || echo "Warnung: Rechte von Config- oder Log-Volume konnten nicht gesetzt werden" >&2
