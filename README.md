@@ -55,7 +55,7 @@ Danach `http://<server>:8080` öffnen. Oben zeigt die Statusleiste, ob ffmpeg un
 | `APP_USER` / `APP_PASSWORD` | `admin` / leer | Zugriffsschutz, leer bedeutet offen |
 | `NAS_PATH` | `/mnt/nas/music` | Musikordner auf dem Host |
 | `NAS_MARKER_FILE` | leer | Datei, die im Musikordner vorhanden sein muss |
-| `UPDATE_REPO` | `LinPrint/noisedock` | GitHub-Repository für App-Updates |
+| `UPDATE_REPO` | `LinPrint/NoiseDock` | GitHub-Repository für App-Updates |
 | `UPDATE_TOKEN` | leer | Nur bei privatem Repository: Token mit Leserecht |
 | `YTDLP_REFRESH` | `initial` | Neuer Wert holt beim Bauen das neueste yt-dlp |
 

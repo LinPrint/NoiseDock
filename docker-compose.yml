@@ -19,7 +19,7 @@ services:
       # Optional: Datei, die nur auf der echten NAS-Freigabe liegt (siehe README).
       NAS_MARKER_FILE: ${NAS_MARKER_FILE:-}
       # Quelle der App-Updates. Ein Token ist nur bei einem privaten Repository nötig.
-      UPDATE_REPO: ${UPDATE_REPO:-LinPrint/noisedock}
+      UPDATE_REPO: ${UPDATE_REPO:-LinPrint/NoiseDock}
       UPDATE_TOKEN: ${UPDATE_TOKEN:-}
     ports:
       - "${APP_BIND:-0.0.0.0}:${APP_PORT:-8080}:${APP_PORT:-8080}"

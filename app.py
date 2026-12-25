@@ -176,7 +176,7 @@ def create_app(paths: Paths | None = None) -> FastAPI:
     accounts = AccountStore(paths.auth_dir, paths.login_profile)
     marker = os.environ.get("NAS_MARKER_FILE", "").strip()
     jobs = JobManager(paths, config, accounts, bus.emit, marker)
-    updater = Updater(paths.updates_dir, paths.config_file, os.environ.get("UPDATE_REPO") or "LinPrint/noisedock",
+    updater = Updater(paths.updates_dir, paths.config_file, os.environ.get("UPDATE_REPO") or "LinPrint/NoiseDock",
                       os.environ.get("UPDATE_TOKEN", ""), bus.emit)
     password = os.environ.get("APP_PASSWORD", "")
     username = os.environ.get("APP_USER", "") or "admin"
