@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="de-CH" data-theme="{{ default_theme }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Klangdock</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css?v={{ version }}">
+  <script src="/static/theme.js?v={{ version }}"></script>
+  <script src="/static/app.js?v={{ version }}" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#downloads"><img src="/static/favicon.svg" alt="" width="28" height="28"><span>Klangdock</span></a>
+      <nav class="tabs" aria-label="Bereiche">
+        <a href="#downloads">Downloads</a>
+        <a href="#settings">Einstellungen</a>
+        <a href="#accounts">Konten</a>
+        <a href="#log">Protokoll</a>
+      </nav>
+      <div class="segmented" role="group" aria-label="Farbschema">
+        <button type="button" data-theme-choice="dark">Dark</button>
+        <button type="button" data-theme-choice="grey">Grey</button>
+        <button type="button" data-theme-choice="light">Light</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="status-row" aria-label="Systemstatus">
+      <div class="status" id="status-target" data-level="idle"><span class="dot"></span><div><strong>Musik-Ziel</strong><span class="detail">wird geprüft</span></div></div>
+      <div class="status" id="status-ffmpeg" data-level="idle"><span class="dot"></span><div><strong>ffmpeg</strong><span class="detail">wird geprüft</span></div></div>
+      <div class="status" id="status-accounts" data-level="idle"><span class="dot"></span><div><strong>Konten</strong><span class="detail">wird geprüft</span></div></div>
+      <div class="status" id="status-live" data-level="idle"><span class="dot"></span><div><strong>Live-Verbindung</strong><span class="detail">wird aufgebaut</span></div></div>
+    </section>
+
+    <section class="view" id="view-downloads" data-view="downloads">
+      <form class="card" id="job-form">
+        <label class="heading" for="urls">Links einfügen</label>
+        <textarea id="urls" rows="3" spellcheck="false" autocomplete="off" required
+          placeholder="https://open.spotify.com/playlist/…&#10;https://soundcloud.com/kuenstler/sets/…"></textarea>
+        <p class="hint">Tracks, Alben und Playlists von YouTube, YouTube Music, SoundCloud und Spotify. Ein Link pro Zeile.</p>
+        <div class="form-row">
+          <label class="field">Format<select id="job-format"></select></label>
+          <label class="field">Bitrate<select id="job-bitrate"></select></label>
+          <label class="check"><input type="checkbox" id="job-force"><span>Erneut laden, auch wenn schon vorhanden</span></label>
+          <button class="primary" type="submit">Herunterladen</button>
+        </div>
+        <ul class="errors" id="job-errors" role="alert" hidden></ul>
+      </form>
+
+      <div class="list-head">
+        <h2>Aufträge</h2>
+        <button type="button" class="quiet" id="clear-jobs" hidden>Fertige entfernen</button>
+      </div>
+      <div id="jobs"></div>
+      <p class="empty" id="no-jobs">Noch keine Aufträge. Füge oben einen Link ein, der Fortschritt erscheint dann hier.</p>
+    </section>
+
+    <section class="view" id="view-settings" data-view="settings" hidden>
+      <form id="settings-form" novalidate>
+        <div class="card">
+          <h2>Dateinamen</h2>
+          <label class="field">Vorlage wählen<select id="template-preset"></select></label>
+          <label class="field">Namensvorlage<input type="text" name="filename_template" class="mono" spellcheck="false" autocomplete="off" maxlength="300"></label>
+          <div class="chips" id="template-fields" aria-label="Platzhalter einfügen"></div>
+          <div class="preview" aria-live="polite">
+            <span class="preview-label">Vorschau</span>
+            <ol id="template-preview"></ol>
+          </div>
+          <div class="grid">
+            <label class="field">Schreibweise
+              <select name="name_case">
+                <option value="keep">Unverändert</option><option value="title">Wortanfänge gross</option>
+                <option value="lower">alles klein</option><option value="upper">ALLES GROSS</option>
+              </select></label>
+            <label class="field">Leerzeichen
+              <select name="name_spaces">
+                <option value="keep">Behalten</option><option value="underscore">Unterstrich _</option><option value="dash">Bindestrich -</option>
+              </select></label>
+            <label class="field">Wenn die Datei schon existiert
+              <select name="on_exists">
+                <option value="skip">Überspringen</option><option value="rename">Nummer anhängen</option><option value="overwrite">Überschreiben</option>
+              </select></label>
+          </div>
+          <label class="check"><input type="checkbox" name="name_ascii"><span>Umlaute und Sonderzeichen umschreiben (ä wird ae)</span></label>
+        </div>
+
+        <div class="card">
+          <h2>Format</h2>
+          <div class="grid">
+            <label class="field">Standardformat<select name="output_format"></select></label>
+            <label class="field">Standardbitrate<select name="bitrate"></select></label>
+          </div>
+          <p class="hint">FLAC und WAV vermeiden weitere Verluste, machen die Quelle aber nicht besser: YouTube und SoundCloud liefern bereits komprimiertes Audio.</p>
+          <label class="check"><input type="checkbox" name="embed_cover"><span>Cover einbetten</span></label>
+          <label class="check"><input type="checkbox" name="crop_cover"><span>Cover quadratisch zuschneiden</span></label>
+        </div>
+
+        <div class="card">
+          <h2>Drosselung</h2>
+          <div class="grid">
+            <label class="field">Bandbreitenlimit pro Sekunde<input type="text" name="rate_limit" list="rate-presets" placeholder="unbegrenzt" autocomplete="off">
+              <datalist id="rate-presets"></datalist></label>
+            <label class="field">Pause mindestens (s)<input type="number" name="min_delay_sec" min="0" max="3600" step="0.5"></label>
+            <label class="field">Pause höchstens (s)<input type="number" name="max_delay_sec" min="0" max="3600" step="0.5"></label>
+            <label class="field">Wiederholungen<input type="number" name="max_retries" min="0" max="10" step="1"></label>
+            <label class="field">Backoff Startwert (s)<input type="number" name="backoff_base_sec" min="1" max="600" step="1"></label>
+            <label class="field">Backoff Maximum (s)<input type="number" name="backoff_max_sec" min="1" max="7200" step="1"></label>
+          </div>
+          <p class="hint">Beispiele: 500K, 1M, 2M. Leer bedeutet unbegrenzt. Bei Rate-Limits (429) und Timeouts verdoppelt sich die Wartezeit mit jedem Versuch.</p>
+        </div>
+
+        <details class="card">
+          <summary>Eigene Spotify-API-Zugangsdaten (optional)</summary>
+          <p class="hint">Normalerweise nicht nötig. Spotify verlangt für eigene Apps ein Premium-Konto und schränkt den Zugriff auf Playlists ein.</p>
+          <div class="grid">
+            <label class="field">Client-ID<input type="text" name="spotify_client_id" autocomplete="off" spellcheck="false"></label>
+            <label class="field">Client-Secret<input type="password" name="spotify_client_secret" autocomplete="new-password"></label>
+          </div>
+        </details>
+
+        <div class="save-bar">
+          <span id="settings-message" role="status"></span>
+          <button class="primary" type="submit">Einstellungen speichern</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="view" id="view-accounts" data-view="accounts" hidden>
+      <div class="notice">
+        <strong>Nur anmelden, wenn es nötig ist.</strong>
+        Öffentliche Musik funktioniert ohne Konto. Eine Anmeldung hilft bei privaten Playlists, Altersbeschränkungen und Bot-Abfragen.
+        Automatisierte Downloads können zur Sperrung des Kontos führen, verwende daher am besten ein Zweitkonto.
+      </div>
+      <div class="columns">
+        {% for service, label in (("youtube", "YouTube"), ("soundcloud", "SoundCloud")) %}
+        <article class="card account" data-service="{{ service }}">
+          <div class="account-head">
+            <h2>{{ label }}</h2>
+            <span class="badge" data-role="state">wird geprüft</span>
+          </div>
+          <p class="hint" data-role="info"></p>
+          <div class="button-row" data-role="logged-in" hidden>
+            <button type="button" data-action="test">Anmeldung testen</button>
+            <button type="button" class="danger" data-action="logout">Abmelden</button>
+          </div>
+
+          <h3>Im Browser anmelden</h3>
+          <ol class="steps">
+            <li><button type="button" data-action="open-browser">Login-Browser öffnen</button></li>
+            <li>Dort bei <span class="mono">{{ "youtube.com" if service == "youtube" else "soundcloud.com" }}</span> anmelden.</li>
+            <li><button type="button" class="primary" data-action="import-browser">Anmeldung übernehmen</button></li>
+            {% if service == "youtube" %}<li>Den YouTube-Tab im Login-Browser schliessen, sonst wird die Sitzung ungültig.</li>{% endif %}
+          </ol>
+          <p class="hint" data-role="browser-hint" hidden>Der Login-Browser ist noch nicht eingerichtet. Das README beschreibt die zwei Zeilen dafür in der Datei .env.</p>
+
+          <details>
+            <summary>cookies.txt verwenden</summary>
+            <label class="field">Datei wählen<input type="file" accept=".txt,text/plain" data-role="cookie-file"></label>
+            <p class="hint">Netscape-Format, exportiert mit einer Browser-Erweiterung. Gespeichert werden nur Cookies von {{ label }}.</p>
+          </details>
+          {% if service == "soundcloud" %}
+          <details>
+            <summary>OAuth-Token verwenden</summary>
+            <form data-role="token-form">
+              <label class="field">Token<input type="password" autocomplete="off" placeholder="2-123456-…" required></label>
+              <p class="hint">Wert des Cookies <span class="mono">oauth_token</span> auf soundcloud.com.</p>
+              <button type="submit">Token speichern</button>
+            </form>
+          </details>
+          {% endif %}
+          <p class="account-message" data-role="message" role="status"></p>
+        </article>
+        {% endfor %}
+      </div>
+      <p class="hint">Spotify braucht keine Anmeldung: Von dort kommen nur Titel, Album und Cover, der Ton stammt von YouTube.</p>
+    </section>
+
+    <section class="view" id="view-log" data-view="log" hidden>
+      <div class="card">
+        <div class="list-head">
+          <h2>Protokoll</h2>
+          <label class="check"><input type="checkbox" id="log-problems"><span>Nur Warnungen und Fehler</span></label>
+        </div>
+        <ol class="log" id="log-lines" tabindex="0" aria-label="Protokollzeilen"></ol>
+      </div>
+    </section>
+  </main>
+
+  <footer id="footer">Klangdock {{ version }}</footer>
+</body>
+</html>

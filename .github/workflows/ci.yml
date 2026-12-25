@@ -1,0 +1,35 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image bauen und Container starten
+        run: |
+          mkdir -p music
+          sudo chown 1234:1234 music
+          NAS_PATH="$PWD/music" PUID=1234 PGID=1234 docker compose up -d --build --wait
+      - name: Status prüfen
+        run: |
+          curl -fsS http://localhost:8080/api/status | tee status.json
+          python3 -c "import json; s=json.load(open('status.json')); assert s['ffmpeg']['ok'] and s['target']['ok'], s"
+          docker compose exec -T klangdock deno --version
+          test "$(sudo stat -c %u data/logs/klangdock.log)" = 1234
+      - if: always()
+        run: docker compose logs

@@ -1,0 +1,24 @@
+# Optionaler Login-Browser: ein echter Firefox im Container, bedienbar über den Webbrowser.
+# Klangdock liest daraus nur die Sitzungs-Cookies von YouTube und SoundCloud.
+services:
+  klangdock:
+    environment:
+      LOGIN_BROWSER_PORT: ${LOGIN_BROWSER_PORT:-5800}
+      LOGIN_BROWSER_URL: ${LOGIN_BROWSER_URL:-}
+    volumes:
+      - ./data/login-browser:/data/login-browser:ro
+
+  login-browser:
+    image: jlesage/firefox:latest
+    container_name: klangdock-login
+    restart: "no"
+    environment:
+      TZ: ${TZ:-Europe/Zurich}
+      USER_ID: ${PUID:-1000}
+      GROUP_ID: ${PGID:-1000}
+      VNC_PASSWORD: ${LOGIN_BROWSER_PASSWORD:?Bitte LOGIN_BROWSER_PASSWORD in .env setzen (max. 8 Zeichen)}
+    ports:
+      - "${APP_BIND:-0.0.0.0}:${LOGIN_BROWSER_PORT:-5800}:5800"
+    volumes:
+      - ./data/login-browser:/config
+    shm_size: 1gb

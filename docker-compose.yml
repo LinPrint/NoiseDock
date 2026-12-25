@@ -1,0 +1,45 @@
+services:
+  klangdock:
+    build:
+      context: .
+      args:
+        YTDLP_REFRESH: ${YTDLP_REFRESH:-initial}
+    image: klangdock:local
+    container_name: klangdock
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Europe/Zurich}
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      UMASK: ${UMASK:-002}
+      APP_PORT: ${APP_PORT:-8080}
+      # Leer = keine Passwortabfrage. Für den Betrieb ausserhalb des Heimnetzes unbedingt setzen.
+      APP_USER: ${APP_USER:-admin}
+      APP_PASSWORD: ${APP_PASSWORD:-}
+      # Optional: Datei, die nur auf der echten NAS-Freigabe liegt (siehe README).
+      NAS_MARKER_FILE: ${NAS_MARKER_FILE:-}
+    ports:
+      - "${APP_BIND:-0.0.0.0}:${APP_PORT:-8080}:${APP_PORT:-8080}"
+    volumes:
+      # Variante A: auf dem Host gemountete Freigabe oder lokaler Ordner.
+      - type: bind
+        source: ${NAS_PATH:-/mnt/nas/music}
+        target: /data/music
+        bind:
+          # Fehlt der Ordner, startet der Container nicht, statt ihn leer anzulegen.
+          create_host_path: false
+      # Variante B: SMB direkt durch Docker. Dazu Variante A löschen und diese Zeile
+      # sowie den Block "volumes" am Dateiende aktivieren.
+      # - nas_music:/data/music
+      - ./data/config:/data/config
+      - ./data/logs:/app/logs
+    security_opt:
+      - no-new-privileges:true
+
+# volumes:
+#   nas_music:
+#     driver: local
+#     driver_opts:
+#       type: cifs
+#       device: "//${NAS_HOST}/${NAS_SHARE}"
+#       o: "username=${NAS_USER},password=${NAS_PASSWORD},uid=${PUID:-1000},gid=${PGID:-1000},file_mode=0664,dir_mode=0775,iocharset=utf8,vers=3.0"
